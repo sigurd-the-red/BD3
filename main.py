@@ -3,12 +3,10 @@ from pathlib import Path
 
 import pandas as pd
 
-YEARS = range(2010, 2016)
 SENT = "?"
 SENT_INT = -1
 
 PK = [
-    "ano",
     "municipio_aplicacao",
     "raca",
     "classe_renda_familiar",
@@ -47,8 +45,7 @@ FAIXA = {
     **{c: "mais de 50" for c in range(16, 21)},
 }
 
-EC_2011 = {0: "nao informado", 1: "solteiro", 2: "casado", 3: "divorciado", 4: "viuvo"}
-EC_OTHER = {0: "solteiro", 1: "casado", 2: "divorciado", 3: "viuvo"}
+ESTADO_CIVIL = {0: "solteiro", 1: "casado", 2: "divorciado", 3: "viuvo"}
 
 B, MB, M, MA, A = (
     "classe baixa",
@@ -58,7 +55,7 @@ B, MB, M, MA, A = (
     "classe alta",
 )
 
-_INC_2012_2015 = {
+INCOME = {
     "A": B,
     "B": B,
     "C": B,
@@ -77,39 +74,12 @@ _INC_2012_2015 = {
     "P": MA,
     "Q": A,
 }
-INCOME = {
-    2010: {"A": B, "B": B, "C": M, "D": M, "E": MA, "F": MA, "G": MA, "H": B},
-    2011: {
-        "A": B,
-        "B": B,
-        "C": B,
-        "D": B,
-        "E": MB,
-        "F": M,
-        "G": M,
-        "H": MA,
-        "I": MA,
-        "J": A,
-        "K": A,
-    },
-    2012: _INC_2012_2015,
-    2013: _INC_2012_2015,
-    2014: _INC_2012_2015,
-    2015: _INC_2012_2015,
-}
-INCOME_COL = {
-    2010: ["Q04", "Q004"],
-    2011: ["Q004", "Q04"],
-    2012: ["Q003", "Q3"],
-    2013: ["Q003", "Q3"],
-    2014: ["Q003", "Q3"],
-    2015: ["Q006"],
-}
+
+INCOME_COL = "Q006"
 
 
-def transform(ch, year, inc_col):
+def transform(ch):
     df = pd.DataFrame(index=ch.index)
-    df["ano"] = year
     df["municipio_aplicacao"] = (
         pd.to_numeric(ch["CO_MUNICIPIO_PROVA"], errors="coerce")
         .fillna(SENT_INT)
@@ -125,10 +95,8 @@ def transform(ch, year, inc_col):
 
     df["raca"] = code("TP_COR_RACA", RACA, "nao declarada")
     df["faixa_etaria"] = code("TP_FAIXA_ETARIA", FAIXA, SENT)
-    df["estado_civil"] = code(
-        "TP_ESTADO_CIVIL", EC_2011 if year == 2011 else EC_OTHER, "nao informado"
-    )
-    df["classe_renda_familiar"] = ch[inc_col].str.upper().map(INCOME[year]).fillna(SENT)
+    df["estado_civil"] = code("TP_ESTADO_CIVIL", ESTADO_CIVIL, "nao informado")
+    df["classe_renda_familiar"] = ch[INCOME_COL].str.upper().map(INCOME).fillna(SENT)
 
     for k, col in MEASURES.items():
         df["v_" + k] = pd.to_numeric(
@@ -138,14 +106,11 @@ def transform(ch, year, inc_col):
     return df
 
 
-def extract(path, year, cities):
+def extract(path, cities):
     encoding, chunksize = "latin-1", 500_000
 
     hdr = pd.read_csv(path, sep=";", encoding=encoding, nrows=0, dtype=str)
     cols = {c.strip().upper(): c for c in hdr.columns}
-
-    inc_col = next((c for c in INCOME_COL[year] if c in cols), None)
-    inc_col = cols[inc_col].strip().upper() if inc_col else None
 
     need = [
         "CO_MUNICIPIO_PROVA",
@@ -154,14 +119,12 @@ def extract(path, year, cities):
         "TP_FAIXA_ETARIA",
         "TP_ESTADO_CIVIL",
         *MEASURES.values(),
+        INCOME_COL,
     ]
 
-    if inc_col is None:
-        raise ValueError(f"{year}: income column not found ({INCOME_COL[year]})")
-    need.append(inc_col)
     miss = [c for c in need if c not in cols]
     if miss:
-        raise ValueError(f"{year}: missing columns {miss}")
+        raise ValueError(f"missing columns {miss}")
 
     parts = []
     reader = pd.read_csv(
@@ -178,18 +141,19 @@ def extract(path, year, cities):
         ch.columns = [c.strip().upper() for c in ch.columns]
         for c in ch.columns:
             ch[c] = ch[c].str.strip().replace("", pd.NA)
-        df = transform(ch, year, inc_col)
+        df = transform(ch)
 
-        cities.update(
-            ch.set_index("CO_MUNICIPIO_PROVA")["NO_MUNICIPIO_PROVA"].dropna().to_dict()
-        )
+        codes = pd.to_numeric(ch["CO_MUNICIPIO_PROVA"], errors="coerce")
+        names = ch["NO_MUNICIPIO_PROVA"]
+        ok = codes.notna() & names.notna()
+        cities.update(zip(codes[ok].astype("int64"), names[ok]))
 
         g = df.groupby(PK)[[f"v_{k}" for k in MEASURES]].agg(["sum", "count"])
         g.columns = [f"{'s' if a == 'sum' else 'n'}_{v[2:]}" for v, a in g.columns]
 
         parts.append(g.reset_index())
 
-        print(f"  {year}: {len(df):,} rows read", end="\r", flush=True)
+        print(f"  {len(df):,} rows read", end="\r", flush=True)
 
     print()
     base = pd.concat(parts, ignore_index=True)
@@ -247,17 +211,14 @@ def load(base, out_csv):
     return total
 
 
-DATA_DIR = Path("./data/csv")
+DATA_FILE = Path("./data/csv/MICRODADOS_ENEM_2015.csv")
 OUT_DIR = Path("./data/dw")
 
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 cities = {}
 
-base = pd.concat(
-    [extract(DATA_DIR / f"MICRODADOS_ENEM_{year}.csv", year, cities) for year in YEARS],
-    ignore_index=True,
-)
+base = extract(DATA_FILE, cities)
 
 pd.DataFrame(
     sorted(cities.items()),
