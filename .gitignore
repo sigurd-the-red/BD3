@@ -8,3 +8,7 @@ wheels/
 
 # Virtual environments
 .venv
+
+.idea
+data/csv/MICRODADOS_ENEM_2015.csv
+data/dw/enem.sqlite
