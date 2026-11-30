@@ -12,6 +12,7 @@ PK = [
     "classe_renda_familiar",
     "faixa_etaria",
     "estado_civil",
+    "genero",
 ]
 
 MEASURES = {
@@ -47,6 +48,8 @@ FAIXA = {
 
 ESTADO_CIVIL = {0: "solteiro", 1: "casado", 2: "divorciado", 3: "viuvo"}
 
+GENERO = {"M": "masculino", "F": "feminino"}
+
 B, MB, M, MA, A = (
     "classe baixa",
     "classe media-baixa",
@@ -74,7 +77,6 @@ INCOME = {
     "P": MA,
     "Q": A,
 }
-
 INCOME_COL = "Q006"
 
 
@@ -96,6 +98,7 @@ def transform(ch):
     df["raca"] = code("TP_COR_RACA", RACA, "nao declarada")
     df["faixa_etaria"] = code("TP_FAIXA_ETARIA", FAIXA, SENT)
     df["estado_civil"] = code("TP_ESTADO_CIVIL", ESTADO_CIVIL, "nao informado")
+    df["genero"] = ch["TP_SEXO"].str.upper().map(GENERO).fillna(SENT)
     df["classe_renda_familiar"] = ch[INCOME_COL].str.upper().map(INCOME).fillna(SENT)
 
     for k, col in MEASURES.items():
@@ -118,6 +121,7 @@ def extract(path, cities):
         "TP_COR_RACA",
         "TP_FAIXA_ETARIA",
         "TP_ESTADO_CIVIL",
+        "TP_SEXO",
         *MEASURES.values(),
         INCOME_COL,
     ]
